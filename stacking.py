@@ -4,54 +4,163 @@ import cv2
 from typing import List, Tuple, Optional
 import time
 
-#######
-#simple approach
-def stack_high_iso_images(images, spatial_denoise=False):
+######
+# homography
+def align_images(images, 
+                 feature_detector: str = "orb",
+                 reproj_thresh: float = 5.0):
     """
-    Simple temporal denoising by averaging aligned high ISO images.
-    Perfect for tripod shots where all images have identical content
-    except for random sensor noise.
+    Align a list of images to the first image via homography, producing
+    a union‐canvas so that no valid pixel from any image is cut off.
     
     Args:
-        images: List of input images (already aligned)
-        spatial_denoise: if True, apply a bilateral filter to smooth residual noise spatially
+        images: List of BGR images (all np.ndarray HxWx3)
+        feature_detector: "orb" or "sift" (if your cv2 has xfeatures2d)
+        reproj_thresh: RANSAC reprojection threshold in px
     
     Returns:
-        denoised_image: The result of averaging (and optional spatial denoising)
+        aligned_images: List of warped images, all same shape H_out x W_out x 3
+        masks:          List of uint8 masks, same H_out x W_out (1=valid,0=empty)
+    """
+    # --- choose detector & matcher ---
+    if feature_detector.lower() == "sift" and hasattr(cv2, "SIFT_create"):
+        detector = cv2.SIFT_create()
+        norm = cv2.NORM_L2
+    else:
+        detector = cv2.ORB_create(5000)
+        norm = cv2.NORM_HAMMING
+    matcher = cv2.BFMatcher(norm)
+
+    # reference image
+    ref = images[0]
+    h0, w0 = ref.shape[:2]
+    gray_ref = cv2.cvtColor(ref, cv2.COLOR_BGR2GRAY)
+    kp_ref, des_ref = detector.detectAndCompute(gray_ref, None)
+
+    # collect all homographies and warped-corners
+    homographies = [np.eye(3, dtype=np.float64)]
+    all_corners = []
+
+    # corners of each image in its own space
+    base_corners = np.array([[0,0], [w0,0], [w0,h0], [0,h0]], dtype=np.float32).reshape(-1,1,2)
+
+    # first image’s corners (identity warp)
+    all_corners.append(base_corners)
+
+    # match & solve for each subsequent image
+    for img in images[1:]:
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        kp, des = detector.detectAndCompute(gray, None)
+        raw_matches = matcher.knnMatch(des, des_ref, k=2)
+
+        # Lowe’s ratio test
+        good = [m for m,n in raw_matches if m.distance < 0.75 * n.distance]
+        if len(good) < 4:
+            raise RuntimeError(f"Not enough matches ({len(good)}) to compute homography")
+
+        pts_src = np.float32([ kp[m.queryIdx].pt for m in good ]).reshape(-1,1,2)
+        pts_dst = np.float32([ kp_ref[m.trainIdx].pt for m in good ]).reshape(-1,1,2)
+
+        H, _ = cv2.findHomography(pts_src, pts_dst, cv2.RANSAC, reproj_thresh)
+        homographies.append(H)
+        # warp corners
+        warped_c = cv2.perspectiveTransform(base_corners, H)
+        all_corners.append(warped_c)
+
+    # compute union canvas bounds
+    all_pts = np.vstack(all_corners).reshape(-1,2)
+    x_coords, y_coords = all_pts[:,0], all_pts[:,1]
+    x_min, x_max = np.min(x_coords), np.max(x_coords)
+    y_min, y_max = np.min(y_coords), np.max(y_coords)
+
+    # translation to shift min coords to (0,0)
+    tx, ty = -x_min, -y_min
+    T = np.array([[1,0,tx],[0,1,ty],[0,0,1]], dtype=np.float64)
+
+    out_w = int(np.ceil(x_max - x_min))
+    out_h = int(np.ceil(y_max - y_min))
+
+    # warp every image & its mask
+    aligned = []
+    masks   = []
+    for idx, H in enumerate(homographies):
+        Ht = T.dot(H)
+        # src_img is simply images[idx], since images[0] is your reference
+        src_img = images[idx]
+        img_warp = cv2.warpPerspective(
+            src_img,
+            Ht,
+            (out_w, out_h),
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0
+        )
+        aligned.append(img_warp)
+
+        # warp mask of ones the same way
+        mask = np.ones((h0, w0), dtype=np.uint8)
+        mask_warped = cv2.warpPerspective(
+            mask, Ht, (out_w, out_h),
+            flags=cv2.INTER_NEAREST,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0
+        )
+        masks.append(mask_warped)
+
+    return aligned, masks
+
+#######
+#simple approach
+def stack_high_iso_images(images, masks=None, spatial_denoise=False):
+    """
+    Temporal (and optional spatial) denoising by averaging aligned images.
+    
+    Args:
+      images:    List of np.ndarray (all same HxWxC)
+      masks:     Optional List of uint8 masks (HxW) 1=valid,0=missing.
+      spatial_denoise: if True, apply bilateralFilter to the average.
+    
+    Returns:
+      denoised_image: same dtype as inputs, HxWxC
     """
     if not images:
         raise ValueError("Empty image list provided")
-    
-    # Convert images to float32 for processing
-    float_images = [img.astype(np.float32) for img in images]
-    
-    # Simple temporal averaging
-    result = np.mean(float_images, axis=0)
 
-    # Apply spatial denoising if requested
-    if spatial_denoise:
-        # bilateral filter parameters:
-        #   d          = diameter of each pixel neighborhood (odd int)
-        #   sigmaColor = filter sigma in color/intensity space
-        #   sigmaSpace = filter sigma in coordinate space
-        #
-        # Works on float32 (CV_32F) directly.
-        result = cv2.bilateralFilter(
-            result,
-            d=5,
-            sigmaColor=50,
-            sigmaSpace=50
+    # float accumulation
+    imgs_f = [img.astype(np.float32) for img in images]
+    if masks is not None:
+        # broadcast masks to channels
+        ms_f = [m.astype(np.float32)[...,None] for m in masks]
+        # weighted sum
+        sum_img  = np.zeros_like(imgs_f[0])
+        sum_mask = np.zeros_like(ms_f[0])
+        for im, mk in zip(imgs_f, ms_f):
+            sum_img  += im * mk
+            sum_mask += mk
+        # avoid div0
+        result = np.divide(
+            sum_img,
+            sum_mask,
+            out=np.zeros_like(sum_img),
+            where=sum_mask>0
         )
-    
-    # Convert back to original dtype
-    if images[0].dtype == np.uint8:
-        result = np.clip(result, 0, 255)
-        return result.astype(np.uint8)
     else:
-        info = np.iinfo(images[0].dtype)
-        result = np.clip(result, info.min, info.max)
-        return result.astype(images[0].dtype)
+        result = np.mean(imgs_f, axis=0)
 
+    # optional spatial (bilateral) smoothing on the float32 result
+    if spatial_denoise:
+        result = cv2.bilateralFilter(result, d=5, sigmaColor=50, sigmaSpace=50)
+
+    # convert back to original dtype
+    orig_dtype = images[0].dtype
+    if np.issubdtype(orig_dtype, np.integer):
+        info = np.iinfo(orig_dtype)
+        result = np.clip(result, info.min, info.max)
+    else:
+        # float32/64 case
+        pass
+
+    return result.astype(orig_dtype)
 
 #######
 #complex approach
