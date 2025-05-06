@@ -11,7 +11,7 @@ def align_images(images,
                  reproj_thresh: float = 5.0):
     """
     Align a list of images to the first image via homography, producing
-    a union‐canvas so that no valid pixel from any image is cut off.
+    a union-canvas so that no valid pixel from any image is cut off.
     
     Args:
         images: List of BGR images (all np.ndarray HxWx3)
