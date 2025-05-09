@@ -7,8 +7,9 @@ import time
 ######
 # homography
 def align_images(images, 
-                 feature_detector: str = "orb",
-                 reproj_thresh: float = 5.0):
+                 feature_detector="orb",
+                 reproj_thresh=5.0,
+                 masks_list=None):
     """
     Align a list of images to the first image via homography, producing
     a union-canvas so that no valid pixel from any image is cut off.
@@ -48,9 +49,11 @@ def align_images(images,
     all_corners.append(base_corners)
 
     # match & solve for each subsequent image
-    for img in images[1:]:
+    for idx, img in enumerate(images[1:]):
+        if masks_list:
+            subject_mask = masks_list[idx]
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        kp, des = detector.detectAndCompute(gray, None)
+        kp, des = detector.detectAndCompute(gray, subject_mask if masks_list else None)
         raw_matches = matcher.knnMatch(des, des_ref, k=2)
 
         # Lowe’s ratio test
