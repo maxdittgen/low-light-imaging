@@ -1,0 +1,6 @@
+glob 
+python-opencv
+numpy 
+matplotlib
+pillow
+from ultralytics import YOLO

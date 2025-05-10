@@ -19,7 +19,6 @@ def create_blurred_image(file_path: str):
 
     # Get list of all JPEG images in the directory
     image_paths = glob.glob(os.path.join(image_dir, "*.JPG"))
-    print(image_paths)
 
     # Check if we found any images
     if not image_paths:
@@ -30,7 +29,6 @@ def create_blurred_image(file_path: str):
         images = [cv2.imread(path) for path in image_paths]
         aligned_imgs, coverage_masks = align_images(images)
         aligned_imgs = np.array(aligned_imgs)
-        print(aligned_imgs.shape)
 
         averaged_image = np.mean(aligned_imgs[1:], axis=0).astype(np.uint8)
 

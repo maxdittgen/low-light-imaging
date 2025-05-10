@@ -4,7 +4,6 @@ from create_blur import *
 import argparse 
 
 
-
 def main(args):
     # Path to the images
     image_dir = args.image_dir
@@ -20,7 +19,7 @@ def main(args):
 
     # Stack images without saliency
     stacked_image, salients = stack_without_salient(image_dir, pad=16, only_first=False)
-    cv2.imwrite(os.path.join(output_dir, "stacked_image.jpg"), stacked_image)
+    cv2.imwrite(os.path.join(output_dir, "stacked_image_without_salient.jpg"), stacked_image)
 
 
 if __name__ == "__main__":
