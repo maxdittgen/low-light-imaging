@@ -1,0 +1,1 @@
+python main.py --image_dir images/ctown/max-running --output_dir output/max-running-results
