@@ -6,23 +6,18 @@ import time
 
 ######
 # homography
-def align_images(images, 
-                 feature_detector="orb",
-                 reproj_thresh=5.0,
-                 masks_list=None):
+def align_images(images, feature_detector="orb", reproj_thresh=5.0, masks_list=None):
     """
-    Align a list of images to the first image via homography, producing
-    a union-canvas so that no valid pixel from any image is cut off.
-    
-    Args:
-        images: List of BGR images (all np.ndarray HxWx3)
-        feature_detector: "orb" or "sift" (if your cv2 has xfeatures2d)
-        reproj_thresh: RANSAC reprojection threshold in px
-    
-    Returns:
-        aligned_images: List of warped images, all same shape H_out x W_out x 3
-        masks:          List of uint8 masks, same H_out x W_out (1=valid,0=empty)
+    Align a list of images to the first image via homography
     """
+    if len(images) == 0:
+        return [], []
+        
+    if len(images) == 1:
+        # If only one image, no alignment needed
+        h, w = images[0].shape[:2]
+        return images, [np.ones((h, w), dtype=np.uint8)]
+    
     # --- choose detector & matcher ---
     if feature_detector.lower() == "sift" and hasattr(cv2, "SIFT_create"):
         detector = cv2.SIFT_create()
@@ -38,15 +33,12 @@ def align_images(images,
     gray_ref = cv2.cvtColor(ref, cv2.COLOR_BGR2GRAY)
     kp_ref, des_ref = detector.detectAndCompute(gray_ref, None)
 
-    # collect all homographies and warped-corners
-    homographies = [np.eye(3, dtype=np.float64)]
-    all_corners = []
-
     # corners of each image in its own space
     base_corners = np.array([[0,0], [w0,0], [w0,h0], [0,h0]], dtype=np.float32).reshape(-1,1,2)
 
-    # first image’s corners (identity warp)
-    all_corners.append(base_corners)
+    # collect all homographies and warped-corners
+    homographies = [np.eye(3, dtype=np.float64)]
+    all_corners = [base_corners]
 
     # match & solve for each subsequent image
     for idx, img in enumerate(images[1:]):
@@ -54,19 +46,36 @@ def align_images(images,
             subject_mask = masks_list[idx]
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         kp, des = detector.detectAndCompute(gray, subject_mask if masks_list else None)
+        
+        # Only proceed if we have features
+        if des is None or len(des) < 4:
+            # Can't align this image, use identity transform
+            H = np.eye(3, dtype=np.float64)
+            homographies.append(H)
+            all_corners.append(base_corners)
+            continue
+            
         raw_matches = matcher.knnMatch(des, des_ref, k=2)
 
-        # Lowe’s ratio test
-        good = [m for m,n in raw_matches if m.distance < 0.75 * n.distance]
+        # Lowe's ratio test
+        good = []
+        for m, n in raw_matches:
+            if m.distance < 0.75 * n.distance:
+                good.append(m)
+                
         if len(good) < 4:
-            raise RuntimeError(f"Not enough matches ({len(good)}) to compute homography")
-
-        pts_src = np.float32([ kp[m.queryIdx].pt for m in good ]).reshape(-1,1,2)
-        pts_dst = np.float32([ kp_ref[m.trainIdx].pt for m in good ]).reshape(-1,1,2)
-
-        H, _ = cv2.findHomography(pts_src, pts_dst, cv2.RANSAC, reproj_thresh)
+            # Not enough matches, use identity transform
+            H = np.eye(3, dtype=np.float64)
+        else:
+            pts_src = np.float32([kp[m.queryIdx].pt for m in good]).reshape(-1,1,2)
+            pts_dst = np.float32([kp_ref[m.trainIdx].pt for m in good]).reshape(-1,1,2)
+            H, _ = cv2.findHomography(pts_src, pts_dst, cv2.RANSAC, reproj_thresh)
+            
+            if H is None:
+                # Homography estimation failed, use identity
+                H = np.eye(3, dtype=np.float64)
+                
         homographies.append(H)
-        # warp corners
         warped_c = cv2.perspectiveTransform(base_corners, H)
         all_corners.append(warped_c)
 
@@ -83,12 +92,22 @@ def align_images(images,
     out_w = int(np.ceil(x_max - x_min))
     out_h = int(np.ceil(y_max - y_min))
 
-    # warp every image & its mask
+    # Limit output dimensions to something reasonable
+    max_dim = 10000  # Set a reasonable max dimension
+    if out_w > max_dim or out_h > max_dim:
+        scale = min(max_dim / out_w, max_dim / out_h)
+        out_w = int(out_w * scale)
+        out_h = int(out_h * scale)
+        # Adjust transformation matrix
+        S = np.array([[scale, 0, 0], [0, scale, 0], [0, 0, 1]], dtype=np.float64)
+        T = S.dot(T)
+
+    # warp every image & its mask - one at a time to save memory
     aligned = []
-    masks   = []
+    masks = []
     for idx, H in enumerate(homographies):
         Ht = T.dot(H)
-        # src_img is simply images[idx], since images[0] is your reference
+        # src_img is simply images[idx]
         src_img = images[idx]
         img_warp = cv2.warpPerspective(
             src_img,
@@ -109,6 +128,10 @@ def align_images(images,
             borderValue=0
         )
         masks.append(mask_warped)
+        
+        # Clear references to original image and intermediate calculations
+        if idx > 0:  # Keep reference image in memory
+            src_img = None
 
     return aligned, masks
 
@@ -117,9 +140,10 @@ def align_images(images,
 def stack_high_iso_images(images, masks=None, spatial_denoise=False):
     """
     Temporal (and optional spatial) denoising by averaging aligned images.
+    Handles images of different sizes by finding the smallest common dimensions.
     
     Args:
-      images:    List of np.ndarray (all same HxWxC)
+      images:    List of np.ndarray (may have different HxWxC)
       masks:     Optional List of uint8 masks (HxW) 1=valid,0=missing.
       spatial_denoise: if True, apply bilateralFilter to the average.
     
@@ -128,19 +152,50 @@ def stack_high_iso_images(images, masks=None, spatial_denoise=False):
     """
     if not images:
         raise ValueError("Empty image list provided")
-
-    # float accumulation
-    imgs_f = [img.astype(np.float32) for img in images]
+    
+    # Find common dimensions (smallest height and width)
+    heights = [img.shape[0] for img in images]
+    widths = [img.shape[1] for img in images]
+    common_h = min(heights)
+    common_w = min(widths)
+    
+    print(f"Common dimensions for stacking: {common_h}x{common_w}")
+    
+    # Crop all images to common dimensions
+    cropped_images = [img[:common_h, :common_w] for img in images]
+    
     if masks is not None:
-        # broadcast masks to channels
-        ms_f = [m.astype(np.float32)[...,None] for m in masks]
-        # weighted sum
-        sum_img  = np.zeros_like(imgs_f[0])
-        sum_mask = np.zeros_like(ms_f[0])
-        for im, mk in zip(imgs_f, ms_f):
-            sum_img  += im * mk
-            sum_mask += mk
-        # avoid div0
+        cropped_masks = [mask[:common_h, :common_w] if mask.shape[:2] != (common_h, common_w) 
+                        else mask for mask in masks]
+    else:
+        cropped_masks = None
+    
+    # Get the original dtype
+    dtype = images[0].dtype
+    is_int = np.issubdtype(dtype, np.integer)
+    
+    # Initialize accumulators
+    if masks is not None:
+        sum_img = np.zeros((common_h, common_w, 3), dtype=np.float32)
+        sum_mask = np.zeros((common_h, common_w, 1), dtype=np.float32)
+        
+        # Process one image at a time without storing float copies
+        for idx, img in enumerate(cropped_images):
+            img_f = img.astype(np.float32)
+            mask_f = cropped_masks[idx].astype(np.float32)
+            
+            # Ensure mask is 3D for multiplication
+            if len(mask_f.shape) == 2:
+                mask_f = mask_f[..., None]
+                
+            sum_img += img_f * mask_f
+            sum_mask += mask_f
+            
+            # Clear references to free memory
+            img_f = None
+            mask_f = None
+            
+        # Avoid div0
         result = np.divide(
             sum_img,
             sum_mask,
@@ -148,22 +203,21 @@ def stack_high_iso_images(images, masks=None, spatial_denoise=False):
             where=sum_mask>0
         )
     else:
-        result = np.mean(imgs_f, axis=0)
-
-    # optional spatial (bilateral) smoothing on the float32 result
+        # For simple averaging, use a running mean
+        result = cropped_images[0].astype(np.float32)
+        for idx, img in enumerate(cropped_images[1:], 1):
+            result = result * (idx / (idx + 1)) + img.astype(np.float32) * (1 / (idx + 1))
+    
+    # Apply spatial denoising if requested
     if spatial_denoise:
         result = cv2.bilateralFilter(result, d=5, sigmaColor=50, sigmaSpace=50)
-
-    # convert back to original dtype
-    orig_dtype = images[0].dtype
-    if np.issubdtype(orig_dtype, np.integer):
-        info = np.iinfo(orig_dtype)
+    
+    # Convert back to original dtype
+    if is_int:
+        info = np.iinfo(dtype)
         result = np.clip(result, info.min, info.max)
-    else:
-        # float32/64 case
-        pass
-
-    return result.astype(orig_dtype)
+    
+    return result.astype(dtype)
 
 #######
 #complex approach
