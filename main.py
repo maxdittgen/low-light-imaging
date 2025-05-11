@@ -357,7 +357,7 @@ class ImagePreviewWidget(QLabel):
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumSize(640, 480)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setStyleSheet("background-color: #eee;")
+        self.setStyleSheet("background-color: #333;")
         self.setText("Image Preview")
         self.current_image = None
     
@@ -445,6 +445,7 @@ class MainWindow(QMainWindow):
         
         # Timeline section
         self.timeline_label = QLabel("Burst Timeline")
+        self.timeline_label.setStyleSheet("font-weight: bold; font-size: 14px; color: black;")
         self.timeline_label.setAlignment(Qt.AlignCenter)
         self.main_layout.addWidget(self.timeline_label)
         
@@ -462,6 +463,7 @@ class MainWindow(QMainWindow):
         # Burst directory
         self.burst_dir_layout = QHBoxLayout()
         self.burst_dir_label = QLabel("Burst directory:")
+        self.burst_dir_label.setStyleSheet("font-weight: bold; font-size: 14px; color: black;")
         self.burst_dir_label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
         self.burst_dir_input = QLineEdit()
         self.burst_dir_button = QPushButton("Browse...")
@@ -475,6 +477,7 @@ class MainWindow(QMainWindow):
         # Output directory
         self.output_dir_layout = QHBoxLayout()
         self.output_dir_label = QLabel("Output directory:")
+        self.output_dir_label.setStyleSheet("font-weight: bold; font-size: 14px; color: black;")
         self.output_dir_label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
         self.output_dir_input = QLineEdit()
         self.output_dir_button = QPushButton("Browse...")
