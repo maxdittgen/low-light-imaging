@@ -11,12 +11,14 @@ users to pass their bursts through our pipeline before exploring several possibl
 The basic setup of this repository is as follows: 
 
 <pre>low-light-imaging/
-|-- src/ # Source code
-  \__ saliency.py # Functions for salient object detection and postprocessing
-  \__ stacking.py # Functions to align and average image bursts
-|-- main.py # Main entry point to launch the UI
-|-- README.md # Project documentation
-\__ requirements.txt # Python dependencies  </pre>
+  |-- c++/build # contains executable that performs the editing pipeline
+  |-- src/ # Source code containing functions necessary for burst editing pipeline
+    \__ saliency.py # Functions for salient object detection and postprocessing
+    \__ stacking.py # Functions to align and average image bursts
+  |-- main.py # Main entry point to launch the UI
+  |-- README.md # Project documentation
+  \__ requirements.txt # Python dependencies  
+</pre>
 
 
 ## Setup
@@ -40,3 +42,23 @@ and save it on your computer. While you can save it anywhere, it's recommended y
 <pre>python main.py</pre>
 
 An interactive window should pop up. You can upload your directory of burst images and edit your burst photography photos. 
+
+
+## Running executable directly 
+
+We also include an c++ executable file which is able to perform the burst editing pipeline much faster, at the cost of no longer having interactivity. 
+
+Usage:
+<pre>
+  Basic stacking: ./image_stacker --stack <input_directory> [output_path] [spatial_denoise]
+  Remove salient: ./image_stacker --no-salient <input_directory> [output_path] [salient_pad] [only_first] [spatial_denoise] [model_path]
+</pre>
+  
+
+Parameters:
+<pre>
+  input_directory:  Directory containing JPG images to process
+  output_path:      Path to save output image (default: result.jpg)
+  salient_pad:      Padding around salient objects in pixels (default: 16)
+  only_first:       Use only the first salient object (0 or 1, default: 0)
+</pre>
