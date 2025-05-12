@@ -17,13 +17,11 @@ def get_bounding_boxes(image):
     
     result = _YOLO_MODEL(image)
 
-    # Only extract what's needed
     classes = result[0].boxes.cls.cpu().numpy()
     bounding_boxes = result[0].boxes.xyxy.cpu().numpy()
 
     mask = (classes <= 8) | ((14 <= classes) & (classes <= 22))
     
-    # Clear cache
     if hasattr(result, 'clear_cache'):
         result.clear_cache()
     
@@ -77,7 +75,6 @@ def get_salients(image_directory, pad=64):
     if not image_paths:
         print(f"No JPEG images found in {image_directory}")
     else:
-        # Read all images
         print(f"Found {len(image_paths)} images. Loading...")
         images = [cv2.imread(path) for path in image_paths][:30]
 
@@ -87,7 +84,6 @@ def get_salients(image_directory, pad=64):
         og_size = results[0][0].masks.orig_shape  # e.g., (4000,6000)
         mask = results[0][0].masks.data[0].cpu().numpy()  # typically something like (448,640)
 
-        # Upscale the mask to match the original image size
         mask_resized = cv2.resize(
             mask,
             (og_size[1], og_size[0]),  # note: (width, height) order for OpenCV!
