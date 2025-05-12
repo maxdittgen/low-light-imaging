@@ -759,7 +759,7 @@ class MainWindow(QMainWindow):
                 if self.stacked_no_salient is not None:
                     # take all the frames that the object was once in and splat onto the image
                     if all_masks:
-                        union_mask = np.zeros_like(all_masks[0][i])
+                        union_mask = np.zeros_like(all_masks[0][0])
                         for mask in all_masks:
                             if i < len(mask):
                                 union_mask = np.logical_or(union_mask, mask[i])
