@@ -46,7 +46,7 @@ An interactive window should pop up. You can upload your directory of burst imag
 
 ## Running executable directly 
 
-We also include an c++ executable file which is able to perform the burst editing pipeline much faster, at the cost of no longer having interactivity. 
+We also include an executable file which is able to perform the burst editing pipeline much faster, at the cost of no longer having interactivity. 
 
 Usage:
 <pre>
