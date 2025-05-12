@@ -190,7 +190,7 @@ def splat_bounding_box(background_image, foreground_image, mask):
         mask_soft = cv2.GaussianBlur(roi_mask.astype(np.float32), (31, 31), sigmaX=5)
         
         # Apply blur to foreground
-        foreground_blurred = cv2.GaussianBlur(roi_foreground, (3, 3), sigmaX=2)
+        foreground_blurred = cv2.GaussianBlur(roi_foreground, (5, 5), sigmaX=2)
         
         # Ensure dimensions match by reshaping mask if needed
         if mask_soft.shape[:2] != foreground_blurred.shape[:2]:
